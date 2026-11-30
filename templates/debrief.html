@@ -8,7 +8,7 @@
   <div class="card">
     <div style="text-align:center">
       <button type="button" class="rec" id="rec" aria-label="Start recording"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 1 0-6 0v6a3 3 0 0 0 3 3Zm6-3a6 6 0 0 1-12 0m6 6v3"/></svg></button>
-      <div id="recstate" class="small muted">Tap to dictate (Chrome or Edge). Or type below.</div>
+      <div id="recstate" class="small muted">Tap the mic and talk. Or type below.</div>
     </div>
     <label class="l" for="transcript" style="margin-top:16px">Debrief</label>
     <textarea name="transcript" id="transcript" rows="9" placeholder="e.g. Debrief, Northpoint Logistics Center. Met Priya Raman from Halvorsen. They're in at twenty nine point seven million...">{{ text }}</textarea>
@@ -40,14 +40,39 @@ document.querySelectorAll('.sample').forEach(b=>b.onclick=()=>{ta.value=b.datase
 const f=document.getElementById('f');f.onsubmit=()=>{const g=document.getElementById('go');g.disabled=true;const t0=Date.now();
   const tick=()=>{document.getElementById('golabel').textContent='Reading the debrief… '+((Date.now()-t0)/1000).toFixed(1)+' s';};tick();setInterval(tick,100)};
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition,rec=document.getElementById('rec'),st=document.getElementById('recstate');
-let r=null,on=false,base='',silence;
-if(!SR){st.textContent='Dictation needs Chrome or Edge. You can type or paste instead.';rec.disabled=true;rec.style.opacity=.5}
-rec.onclick=()=>{ if(!SR)return; if(on){r.stop();return}
-  r=new SR();r.lang='en-US';r.continuous=true;r.interimResults=true;base=ta.value?ta.value.trim()+' ':'';
-  r.onresult=e=>{let fin='',int='';for(const x of e.results){(x.isFinal?fin+=x[0].transcript+' ':int+=x[0].transcript)}ta.value=base+fin+int;count();
-    clearTimeout(silence);silence=setTimeout(()=>r&&r.stop(),4000)};
-  r.onstart=()=>{on=true;rec.classList.add('live');st.textContent='Listening… stops after 4 seconds of silence'};
-  r.onend=()=>{on=false;rec.classList.remove('live');st.textContent='Done. Check the text, then process.'};
-  r.start()};
+const ua=navigator.userAgent, isIOS=/iP(hone|ad|od)/.test(ua)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+const standalone=window.matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
+const say=(html)=>{st.innerHTML=html};
+// Fallback that always works: the phone keyboard's own dictation (mic key) types straight into the box.
+const keyboardMode=(why)=>{ rec.onclick=()=>{ta.focus();ta.setSelectionRange(ta.value.length,ta.value.length);
+    say((why?why+' ':'')+'Tap the <b>mic key on your keyboard</b> to dictate into the box.')};
+  say((why?why+' ':'')+'Tap the mic, then use the <b>mic key on your keyboard</b>.') };
+// Browser speech recognition is missing in Chrome/Firefox on iPhone and in iPhone home-screen apps.
+if(!SR||(isIOS&&standalone)){ keyboardMode(''); }
+else {
+  let r=null, want=false, base='', committed='', silence=null, failed=false;
+  const MSG={'not-allowed':'Microphone is blocked for this site. Allow it in your browser settings.',
+    'service-not-allowed':isIOS?'Dictation is off. Turn on Siri &amp; Dictation in Settings.':'Speech service is not available in this browser.',
+    'audio-capture':'No microphone was found.','network':'Dictation needs an internet connection.','language-not-supported':'English dictation is not available here.'};
+  const finish=(msg)=>{want=false;clearTimeout(silence);rec.classList.remove('live');rec.setAttribute('aria-label','Start recording');
+    say(msg||(ta.value.trim()?'Done. Check the text, then process.':'Nothing was heard. Tap the mic and try again.'))};
+  const armSilence=()=>{clearTimeout(silence);silence=setTimeout(()=>{want=false;try{r&&r.stop()}catch(e){}},6000)};
+  const session=()=>{
+    r=new SR(); r.lang='en-US'; r.interimResults=true; r.continuous=false; r.maxAlternatives=1;
+    r.onresult=e=>{let interim='';for(let i=e.resultIndex;i<e.results.length;i++){const t=e.results[i][0].transcript.trim();
+        if(e.results[i].isFinal){if(t)committed+=t+' '}else{interim+=t+' '}}
+      ta.value=(base+committed+interim).replace(/\s+$/,' ');count();armSilence()};
+    r.onerror=e=>{ if(e.error==='no-speech'||e.error==='aborted')return;
+      failed=true; want=false; finish(MSG[e.error]||'Dictation stopped ('+e.error+').'); keyboardMode(MSG[e.error]||'') };
+    r.onend=()=>{ if(want&&!failed){ setTimeout(()=>{ if(want){ try{session()}catch(e){finish()} } },150) } else if(!failed){ finish() } };
+    try{ r.start() }catch(e){ failed=true; finish(); keyboardMode('') }
+  };
+  rec.onclick=()=>{
+    if(want){ want=false; clearTimeout(silence); try{r&&r.stop()}catch(e){}; finish(); return }
+    want=true; failed=false; committed=''; base=ta.value.trim()?ta.value.trim()+' ':'';
+    rec.classList.add('live'); rec.setAttribute('aria-label','Stop recording');
+    say('Listening… tap the mic again when you are done'); armSilence(); session();
+  };
+}
 </script>
 {% endblock %}
