@@ -52,16 +52,13 @@ python app.py
 
 ## Dictation (the mic button)
 
-With a transcription key on the server, the mic works the same in **Safari, Chrome and the iPhone home-screen app**: the phone records the audio, uploads it to `/transcribe`, and the text appears in the box (`transcribe.py`). Claude reads text but does not transcribe audio, so this needs its own key. Set **one** of these on Render, under Environment:
+The mic records on the phone, then turns the recording into text. It works the same in **Safari, Chrome and the iPhone home-screen app**. In order of preference:
 
-| Variable | Service | Default model (`BB_TRANSCRIBE_MODEL` to change) |
-|---|---|---|
-| `OPENAI_API_KEY` | OpenAI transcription | `gpt-4o-mini-transcribe` |
-| `DEEPGRAM_API_KEY` | Deepgram | `nova-3` |
+1. **On-device (default, free, no key):** a small Whisper model (`Xenova/whisper-tiny.en`, via transformers.js) runs inside the browser in a background worker (`static/stt-worker.js`). It downloads once, about 40 MB, when the debrief page first opens, and the browser caches it. Audio never leaves the phone.
+2. **Server (optional, more accurate):** set `OPENAI_API_KEY` (model `gpt-4o-mini-transcribe`) or `DEEPGRAM_API_KEY` (model `nova-3`) on Render, and the recording is sent to `/transcribe` instead (`transcribe.py`). Deal and contact names are sent as spelling hints. Claude reads text but does not transcribe audio, so this needs its own key.
+3. **Fallbacks:** if neither works, the browser's own speech recognition (Safari, Chrome, Edge), and finally the phone keyboard's dictation key.
 
-Deal and contact names are sent as hints so names like "Halvorsen" are spelled right. Recordings stop at 5 minutes. Anyone with the link can use the key, so set a spending limit with the provider.
-
-Without a key, the mic uses the browser's own speech recognition (Safari on iPhone, Chrome or Edge elsewhere). Where that isn't available, such as Chrome on iPhone or the home-screen app, tapping the mic opens the keyboard so the phone's own dictation key can be used.
+Recordings stop at 5 minutes. Blocked microphones and errors show a clear message.
 
 ## Use it on a phone
 

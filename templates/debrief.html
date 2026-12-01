@@ -43,29 +43,41 @@ const SR=window.SpeechRecognition||window.webkitSpeechRecognition,rec=document.g
 const ua=navigator.userAgent, isIOS=/iP(hone|ad|od)/.test(ua)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
 const standalone=window.matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
 const say=(html)=>{st.innerHTML=html};
-// Fallback that always works: the phone keyboard's own dictation (mic key) types straight into the box.
+const addText=(t)=>{ta.value=(ta.value.trim()?ta.value.trim()+' ':'')+t;count()};
+
+// Last resort that always works: the phone keyboard's own dictation key types into the box.
 const keyboardMode=(why)=>{ rec.onclick=()=>{ta.focus();ta.setSelectionRange(ta.value.length,ta.value.length);
     say((why?why+' ':'')+'Tap the <b>mic key on your keyboard</b> to dictate into the box.')};
   say((why?why+' ':'')+'Tap the mic, then use the <b>mic key on your keyboard</b>.') };
-// Best path: record on the phone and transcribe on the server. Same behavior in Safari, Chrome and the home-screen app.
-const SERVER_STT={{ 'true' if server_stt else 'false' }};
+
+// Browser speech recognition (Safari, Chrome, Edge). Used only if the two options below are unavailable.
+const browserMode=()=>{
+  if(!SR||(isIOS&&standalone)){ keyboardMode(''); return }
+  let r=null, want=false, base='', committed='', silence=null, failed=false;
+  const MSG={'not-allowed':'Microphone is blocked for this site. Allow it in your browser settings.',
+    'service-not-allowed':isIOS?'Dictation is off. Turn on Siri &amp; Dictation in Settings.':'Speech service is not available in this browser.',
+    'audio-capture':'No microphone was found.','network':'Dictation needs an internet connection.'};
+  const finish=(msg)=>{want=false;clearTimeout(silence);rec.classList.remove('live');say(msg||(ta.value.trim()?'Done. Check the text, then process.':'Nothing was heard. Tap the mic and try again.'))};
+  const armSilence=()=>{clearTimeout(silence);silence=setTimeout(()=>{want=false;try{r&&r.stop()}catch(e){}},6000)};
+  const session=()=>{ r=new SR(); r.lang='en-US'; r.interimResults=true; r.continuous=false;
+    r.onresult=e=>{let interim='';for(let i=e.resultIndex;i<e.results.length;i++){const t=e.results[i][0].transcript.trim();if(e.results[i].isFinal){if(t)committed+=t+' '}else{interim+=t+' '}}
+      ta.value=(base+committed+interim).replace(/\s+$/,' ');count();armSilence()};
+    r.onerror=e=>{if(e.error==='no-speech'||e.error==='aborted')return;failed=true;finish(MSG[e.error]||'Dictation stopped.');keyboardMode(MSG[e.error]||'')};
+    r.onend=()=>{if(want&&!failed){setTimeout(()=>{if(want){try{session()}catch(e){finish()}}},150)}else if(!failed){finish()}};
+    try{r.start()}catch(e){failed=true;finish();keyboardMode('')} };
+  rec.onclick=()=>{ if(want){want=false;clearTimeout(silence);try{r&&r.stop()}catch(e){};finish();return}
+    want=true;failed=false;committed='';base=ta.value.trim()?ta.value.trim()+' ':'';rec.classList.add('live');say('Listening… tap the mic again when you are done');armSilence();session() };
+  say('Tap the mic and talk. Or type below.');
+};
+
+// Recording: the phone records, then the audio is turned into text by `transcribe(blob)`.
+// Same behavior in Safari, Chrome and the home-screen app.
 const canRecord=!!(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia&&window.MediaRecorder);
-const recorderMode=()=>{
+const recorderMode=(transcribe, isReady)=>{
   let mr=null, stream=null, chunks=[], t0=0, timer=null, cap=null, busy=false;
   const pickType=()=>{for(const t of ['audio/mp4','audio/webm;codecs=opus','audio/webm','audio/ogg;codecs=opus']){try{if(MediaRecorder.isTypeSupported(t))return t}catch(e){}}return ''};
   const clock=()=>{const s=Math.floor((Date.now()-t0)/1000);say('Recording <b>'+Math.floor(s/60)+':'+String(s%60).padStart(2,'0')+'</b> · tap the mic when you are done')};
-  const cleanup=()=>{clearInterval(timer);clearTimeout(cap);if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}rec.classList.remove('live');rec.setAttribute('aria-label','Start recording')};
-  const send=async(blob)=>{
-    busy=true; rec.disabled=true; say('Transcribing your debrief…');
-    const fd=new FormData(); fd.append('audio',blob,'debrief');
-    try{
-      const res=await fetch('{{ url_for("transcribe_audio") }}',{method:'POST',body:fd}); const j=await res.json();
-      if(!j.ok)throw new Error(j.error||'Transcription failed');
-      if(!j.text){say('Nothing was heard. Tap the mic and try again.')}
-      else{ta.value=(ta.value.trim()?ta.value.trim()+' ':'')+j.text;count();say('Done. Check the text, then process.')}
-    }catch(e){say(e.message+' You can also type, or use the <b>mic key on your keyboard</b>.')}
-    finally{busy=false;rec.disabled=false}
-  };
+  const cleanup=()=>{clearInterval(timer);clearTimeout(cap);if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}rec.classList.remove('live')};
   rec.onclick=async()=>{
     if(busy)return;
     if(mr&&mr.state==='recording'){mr.stop();return}
@@ -75,39 +87,51 @@ const recorderMode=()=>{
     const type=pickType(); chunks=[];
     try{ mr=type?new MediaRecorder(stream,{mimeType:type}):new MediaRecorder(stream) }catch(e){ cleanup(); keyboardMode(''); return }
     mr.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data)};
-    mr.onstop=()=>{const blob=new Blob(chunks,{type:(mr.mimeType||type||'audio/webm')});cleanup();send(blob)};
-    mr.start(1000); t0=Date.now(); rec.classList.add('live'); rec.setAttribute('aria-label','Stop recording');
-    clock(); timer=setInterval(clock,500); cap=setTimeout(()=>{if(mr&&mr.state==='recording')mr.stop()},5*60*1000);
+    mr.onstop=async()=>{ const blob=new Blob(chunks,{type:(mr.mimeType||type||'audio/webm')}); cleanup();
+      busy=true; rec.disabled=true;
+      try{ const text=await transcribe(blob); if(text){addText(text);say('Done. Check the text, then process.')}else{say('Nothing was heard. Tap the mic and try again.')} }
+      catch(e){ say((e.message||'Transcription failed.')+' You can also type, or use the <b>mic key on your keyboard</b>.') }
+      finally{ busy=false; rec.disabled=false } };
+    mr.start(1000); t0=Date.now(); rec.classList.add('live'); clock(); timer=setInterval(clock,500);
+    cap=setTimeout(()=>{if(mr&&mr.state==='recording')mr.stop()},5*60*1000);
   };
-  say('Tap the mic and talk. Tap it again when you are done.');
 };
-if(SERVER_STT&&canRecord){ recorderMode(); }
-// Without server transcription: browser speech recognition, which is missing in Chrome on iPhone and in home-screen apps.
-else if(!SR||(isIOS&&standalone)){ keyboardMode(''); }
-else {
-  let r=null, want=false, base='', committed='', silence=null, failed=false;
-  const MSG={'not-allowed':'Microphone is blocked for this site. Allow it in your browser settings.',
-    'service-not-allowed':isIOS?'Dictation is off. Turn on Siri &amp; Dictation in Settings.':'Speech service is not available in this browser.',
-    'audio-capture':'No microphone was found.','network':'Dictation needs an internet connection.','language-not-supported':'English dictation is not available here.'};
-  const finish=(msg)=>{want=false;clearTimeout(silence);rec.classList.remove('live');rec.setAttribute('aria-label','Start recording');
-    say(msg||(ta.value.trim()?'Done. Check the text, then process.':'Nothing was heard. Tap the mic and try again.'))};
-  const armSilence=()=>{clearTimeout(silence);silence=setTimeout(()=>{want=false;try{r&&r.stop()}catch(e){}},6000)};
-  const session=()=>{
-    r=new SR(); r.lang='en-US'; r.interimResults=true; r.continuous=false; r.maxAlternatives=1;
-    r.onresult=e=>{let interim='';for(let i=e.resultIndex;i<e.results.length;i++){const t=e.results[i][0].transcript.trim();
-        if(e.results[i].isFinal){if(t)committed+=t+' '}else{interim+=t+' '}}
-      ta.value=(base+committed+interim).replace(/\s+$/,' ');count();armSilence()};
-    r.onerror=e=>{ if(e.error==='no-speech'||e.error==='aborted')return;
-      failed=true; want=false; finish(MSG[e.error]||'Dictation stopped ('+e.error+').'); keyboardMode(MSG[e.error]||'') };
-    r.onend=()=>{ if(want&&!failed){ setTimeout(()=>{ if(want){ try{session()}catch(e){finish()} } },150) } else if(!failed){ finish() } };
-    try{ r.start() }catch(e){ failed=true; finish(); keyboardMode('') }
-  };
-  rec.onclick=()=>{
-    if(want){ want=false; clearTimeout(silence); try{r&&r.stop()}catch(e){}; finish(); return }
-    want=true; failed=false; committed=''; base=ta.value.trim()?ta.value.trim()+' ':'';
-    rec.classList.add('live'); rec.setAttribute('aria-label','Stop recording');
-    say('Listening… tap the mic again when you are done'); armSilence(); session();
-  };
-}
+
+// Option 1: transcription on the server, if a transcription key is set there.
+const SERVER_STT={{ 'true' if server_stt else 'false' }};
+const serverTranscribe=async(blob)=>{ say('Transcribing your debrief…');
+  const fd=new FormData(); fd.append('audio',blob,'debrief');
+  const res=await fetch('{{ url_for("transcribe_audio") }}',{method:'POST',body:fd}); const j=await res.json();
+  if(!j.ok)throw new Error(j.error||'Transcription failed.'); return j.text };
+
+// Option 2: transcription on the device itself (free, no key). The model loads in the background.
+const toPCM16k=async(blob)=>{ const AC=window.AudioContext||window.webkitAudioContext; const ac=new AC();
+  const buf=await blob.arrayBuffer(); const decoded=await new Promise((ok,bad)=>ac.decodeAudioData(buf,ok,bad)); if(ac.close)ac.close();
+  const OAC=window.OfflineAudioContext||window.webkitOfflineAudioContext; const len=Math.max(1,Math.ceil(decoded.duration*16000));
+  const off=new OAC(1,len,16000); const src=off.createBufferSource(); src.buffer=decoded; src.connect(off.destination); src.start(0);
+  const out=await off.startRendering(); return out.getChannelData(0) };
+const deviceMode=()=>{
+  let worker, ready=false, failed=false, nextId=1; const waiting={};
+  try{ worker=new Worker('{{ url_for("static", filename="stt-worker.js") }}',{type:'module'}) }catch(e){ browserMode(); return }
+  worker.onmessage=(e)=>{ const m=e.data;
+    if(m.type==='progress'&&!ready){ say('Getting dictation ready on this device (first time only, about '+(m.mb||40)+' MB)… '+m.pct+'%') }
+    else if(m.type==='ready'){ ready=true; if(!rec.classList.contains('live'))say('Tap the mic and talk. Tap it again when you are done.') }
+    else if(m.type==='result'&&waiting[m.id]){ waiting[m.id].ok(m.text); delete waiting[m.id] }
+    else if(m.type==='error'){ if(m.id&&waiting[m.id]){ waiting[m.id].bad(new Error('Could not transcribe that recording.')); delete waiting[m.id] }
+      else if(!ready){ failed=true; worker.terminate(); browserMode() } } };
+  worker.onerror=()=>{ if(!ready){ failed=true; browserMode() } };
+  worker.postMessage({type:'load'});
+  say('Getting dictation ready on this device…');
+  recorderMode(async(blob)=>{
+    if(failed)throw new Error('On-device dictation is not available here.');
+    say(ready?'Turning your recording into text…':'Finishing setup, then turning your recording into text…');
+    const pcm=await toPCM16k(blob); const id=nextId++;
+    return await new Promise((ok,bad)=>{ waiting[id]={ok,bad}; worker.postMessage({type:'run',id,audio:pcm},[pcm.buffer]) });
+  });
+};
+
+if(SERVER_STT&&canRecord){ recorderMode(serverTranscribe); say('Tap the mic and talk. Tap it again when you are done.') }
+else if(canRecord&&window.Worker&&window.WebAssembly&&(window.OfflineAudioContext||window.webkitOfflineAudioContext)){ deviceMode() }
+else { browserMode() }
 </script>
 {% endblock %}
