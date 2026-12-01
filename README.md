@@ -50,6 +50,19 @@ $env:BB_TODAY="2026-11-04"; $env:BB_NOW="2026-11-04T13:40"; $env:BB_RESET_ON_STA
 python app.py
 ```
 
+## Dictation (the mic button)
+
+With a transcription key on the server, the mic works the same in **Safari, Chrome and the iPhone home-screen app**: the phone records the audio, uploads it to `/transcribe`, and the text appears in the box (`transcribe.py`). Claude reads text but does not transcribe audio, so this needs its own key. Set **one** of these on Render, under Environment:
+
+| Variable | Service | Default model (`BB_TRANSCRIBE_MODEL` to change) |
+|---|---|---|
+| `OPENAI_API_KEY` | OpenAI transcription | `gpt-4o-mini-transcribe` |
+| `DEEPGRAM_API_KEY` | Deepgram | `nova-3` |
+
+Deal and contact names are sent as hints so names like "Halvorsen" are spelled right. Recordings stop at 5 minutes. Anyone with the link can use the key, so set a spending limit with the provider.
+
+Without a key, the mic uses the browser's own speech recognition (Safari on iPhone, Chrome or Edge elsewhere). Where that isn't available, such as Chrome on iPhone or the home-screen app, tapping the mic opens the keyboard so the phone's own dictation key can be used.
+
 ## Use it on a phone
 
 Open the hosted link on your phone. Below 820 px wide, the app switches to a phone layout: a bottom tab bar with a big mic button in the middle, larger tap targets, and screens that stack.
@@ -101,7 +114,7 @@ The free plan sleeps after 15 minutes idle (the first visit takes about 30 secon
 ## Tests
 
 ```
-python -m pytest -q          # 39 tests against the answer key, no API key needed
+python -m pytest -q          # 45 tests against the answer key, no API key needed
 python eval_golden.py        # scores the LIVE model against the answer key (needs a key)
 python eval_golden.py turbo  # same, fastest model
 ```
@@ -142,6 +155,7 @@ The answer key is `docs/Broker_Buddy_Answer_Key.xlsx` (same data as `data/golden
 | `meetings.py` | Sample calendar, reminders, prep briefs (no AI) |
 | `bov.py` | Broker Opinion of Value: valuation math, rent roll metrics, narrative check |
 | `goals.py` | Income goal worked backwards into weekly activity, and actual pace |
+| `transcribe.py` | Speech to text for the mic button (OpenAI or Deepgram) |
 | `db.py` | SQLite schema and seed data |
 | `fixtures.py` | Recorded answers for Sample mode and tests |
 | `data/golden_set.json` | Answer key (synthetic deals, contacts, debriefs, expected results) |

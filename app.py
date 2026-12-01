@@ -12,6 +12,7 @@ import engine
 import goals
 import guards
 import meetings
+import transcribe
 
 app = Flask(__name__)
 app.secret_key = os.environ.get("BB_SECRET", "broker-buddy-dev")
@@ -31,6 +32,7 @@ def globals_():
         "nav": request.endpoint,
         "reminder": meetings.reminder(),
         "client_logo": client_logo(),
+        "server_stt": transcribe.provider() is not None,
     }
 
 
@@ -296,6 +298,19 @@ def meeting_debrief(mid):
 @app.route("/how-it-works")
 def how():
     return render_template("how.html")
+
+
+@app.post("/transcribe")
+def transcribe_audio():
+    """The phone uploads its recording; we return the text. Works in Safari, Chrome and the home-screen app."""
+    f = request.files.get("audio")
+    audio = f.read() if f else request.get_data()
+    ctype = (f.mimetype if f else request.content_type) or "audio/webm"
+    try:
+        text = transcribe.transcribe(audio, ctype)
+    except transcribe.TranscribeError as e:
+        return {"ok": False, "error": str(e)}, 502 if transcribe.provider() else 503
+    return {"ok": True, "text": text}
 
 
 @app.route("/sw.js")

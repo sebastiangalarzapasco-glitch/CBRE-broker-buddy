@@ -47,8 +47,43 @@ const say=(html)=>{st.innerHTML=html};
 const keyboardMode=(why)=>{ rec.onclick=()=>{ta.focus();ta.setSelectionRange(ta.value.length,ta.value.length);
     say((why?why+' ':'')+'Tap the <b>mic key on your keyboard</b> to dictate into the box.')};
   say((why?why+' ':'')+'Tap the mic, then use the <b>mic key on your keyboard</b>.') };
-// Browser speech recognition is missing in Chrome/Firefox on iPhone and in iPhone home-screen apps.
-if(!SR||(isIOS&&standalone)){ keyboardMode(''); }
+// Best path: record on the phone and transcribe on the server. Same behavior in Safari, Chrome and the home-screen app.
+const SERVER_STT={{ 'true' if server_stt else 'false' }};
+const canRecord=!!(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia&&window.MediaRecorder);
+const recorderMode=()=>{
+  let mr=null, stream=null, chunks=[], t0=0, timer=null, cap=null, busy=false;
+  const pickType=()=>{for(const t of ['audio/mp4','audio/webm;codecs=opus','audio/webm','audio/ogg;codecs=opus']){try{if(MediaRecorder.isTypeSupported(t))return t}catch(e){}}return ''};
+  const clock=()=>{const s=Math.floor((Date.now()-t0)/1000);say('Recording <b>'+Math.floor(s/60)+':'+String(s%60).padStart(2,'0')+'</b> · tap the mic when you are done')};
+  const cleanup=()=>{clearInterval(timer);clearTimeout(cap);if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}rec.classList.remove('live');rec.setAttribute('aria-label','Start recording')};
+  const send=async(blob)=>{
+    busy=true; rec.disabled=true; say('Transcribing your debrief…');
+    const fd=new FormData(); fd.append('audio',blob,'debrief');
+    try{
+      const res=await fetch('{{ url_for("transcribe_audio") }}',{method:'POST',body:fd}); const j=await res.json();
+      if(!j.ok)throw new Error(j.error||'Transcription failed');
+      if(!j.text){say('Nothing was heard. Tap the mic and try again.')}
+      else{ta.value=(ta.value.trim()?ta.value.trim()+' ':'')+j.text;count();say('Done. Check the text, then process.')}
+    }catch(e){say(e.message+' You can also type, or use the <b>mic key on your keyboard</b>.')}
+    finally{busy=false;rec.disabled=false}
+  };
+  rec.onclick=async()=>{
+    if(busy)return;
+    if(mr&&mr.state==='recording'){mr.stop();return}
+    try{ stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}}) }
+    catch(e){ const blocked=e&&(e.name==='NotAllowedError'||e.name==='SecurityError');
+      keyboardMode(blocked?(isIOS?'Microphone is blocked. Allow it in Settings, then Safari (or Chrome), then Microphone.':'Microphone is blocked for this site. Allow it in your browser settings.'):'No microphone was found.'); return }
+    const type=pickType(); chunks=[];
+    try{ mr=type?new MediaRecorder(stream,{mimeType:type}):new MediaRecorder(stream) }catch(e){ cleanup(); keyboardMode(''); return }
+    mr.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data)};
+    mr.onstop=()=>{const blob=new Blob(chunks,{type:(mr.mimeType||type||'audio/webm')});cleanup();send(blob)};
+    mr.start(1000); t0=Date.now(); rec.classList.add('live'); rec.setAttribute('aria-label','Stop recording');
+    clock(); timer=setInterval(clock,500); cap=setTimeout(()=>{if(mr&&mr.state==='recording')mr.stop()},5*60*1000);
+  };
+  say('Tap the mic and talk. Tap it again when you are done.');
+};
+if(SERVER_STT&&canRecord){ recorderMode(); }
+// Without server transcription: browser speech recognition, which is missing in Chrome on iPhone and in home-screen apps.
+else if(!SR||(isIOS&&standalone)){ keyboardMode(''); }
 else {
   let r=null, want=false, base='', committed='', silence=null, failed=false;
   const MSG={'not-allowed':'Microphone is blocked for this site. Allow it in your browser settings.',
