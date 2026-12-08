@@ -173,7 +173,10 @@ def process(transcript, date, speed="balanced", background=False):
             con.execute("INSERT INTO suggestions (deal_id, debrief_id, kind, text) VALUES (?,?,?,?)",
                         (deal_id, bid, "assign", f"No owner was named for \"{a['description']}\". Assign it on the Team page."))
 
+    known = {r[0].strip().lower() for r in con.execute("SELECT name FROM contacts UNION SELECT company FROM contacts UNION SELECT tenant FROM tenants") if r[0]}
     for n in result.get("new_contacts", []):
+        if (n.get("name") or "").strip().lower() in known:  # the model sometimes lists people or tenants we already have
+            continue
         con.execute("INSERT INTO suggestions (deal_id, debrief_id, kind, text) VALUES (?,?,?,?)",
                     (deal_id, bid, "new_contact", f"{n['name']} ({n['relationship']}) is not in the CRM. Add a full name and email before contacting them."))
     terms_after = {r["field"]: r for r in con.execute("SELECT * FROM terms WHERE deal_id=?", (deal_id,)).fetchall()}

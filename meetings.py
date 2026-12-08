@@ -125,7 +125,7 @@ def brief(meeting_id):
     today = engine.today().isoformat()
     for a in theirs:
         late = a["due_date"] and a["due_date"] < today
-        points.append(f"Ask about: {a['description'].lower()}" + (f" (was due {engine.fmt_date(a['due_date'])})" if late else ""))
+        points.append(f"Ask about: {a['description'][:1].lower() + a['description'][1:]}" + (f" (was due {engine.fmt_date(a['due_date'])})" if late else ""))
     for a in about_them:
         if a["due_date"] and a["due_date"] < today:
             points.append(f"Check it was done before the meeting: {a['description']} ({a['owner_label']}, due {engine.fmt_date(a['due_date'])}).")

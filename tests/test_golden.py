@@ -349,3 +349,21 @@ def test_meeting_pages_and_banner(tmp_path, monkeypatch):
     assert r.status_code == 302 and "Priya" in r.headers["Location"]
     r = c.post("/meetings/add", data={"deal_id": "D2", "contact_id": "C08", "title": "Call", "start": "2026-11-04T15:00", "location": ""})
     assert r.status_code == 302 and c.get(r.headers["Location"]).status_code == 200
+
+
+def test_known_people_and_tenants_are_not_flagged_as_new(tmp_path, monkeypatch):
+    """Live Claude sometimes lists Priya (already in the CRM) or a tenant as a new contact."""
+    import copy as _c, db, engine, ai, fixtures
+    monkeypatch.setenv("BB_DB_PATH", str(tmp_path / "n.db"))
+    importlib.reload(db); importlib.reload(engine)
+    db.init(reset=True)
+    fx = fixtures.FIXTURES["B1"]
+    def fake(transcript, *a, **k):
+        r = _c.deepcopy(fx["result"])
+        r["new_contacts"] = [{"name": "Priya Raman", "relationship": "VP Acquisitions (buyer)"},
+                             {"name": "Lone Star Home Goods", "relationship": "Tenant"}]
+        return r, "claude:test", 1.0
+    monkeypatch.setattr(ai, "extract", fake)
+    engine.process(fx["transcript"], "2026-11-04")
+    texts = [s["text"] for s in db.rows("SELECT text FROM suggestions WHERE kind='new_contact'")]
+    assert texts == []
