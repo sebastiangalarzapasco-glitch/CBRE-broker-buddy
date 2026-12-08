@@ -157,7 +157,7 @@ def debrief():
             flash("Say or type a little more: the property and what was agreed.", "error")
             return redirect(url_for("debrief"))
         try:
-            bid = engine.process(text, date, request.form.get("speed", "balanced"), background=True)
+            bid = engine.process(text, date, request.form.get("speed", "turbo"), background=True)
         except Exception as ex:  # shown to the broker, never hidden behind a fake result
             flash(f"Could not process this debrief: {ex}", "error")
             return render_template("debrief.html", samples=samples, text=text, date=date)

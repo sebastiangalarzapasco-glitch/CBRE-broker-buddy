@@ -105,7 +105,7 @@ def facts_for_email(deal_id):
 
 def allowed_money(deal_id):
     t = current_terms(deal_id)
-    return [t[f]["value_number"] for f in ("price", "deposit") if f in t and t[f]["status"] == "agreed" and t[f]["value_number"]]
+    return [t[f]["value_number"] for f in ("price", "deposit") if f in t and t[f]["status"] in ("agreed", "stated") and t[f]["value_number"]]
 
 
 def forbidden_money(deal_id, superseded):

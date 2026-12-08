@@ -193,7 +193,20 @@ def draft_email(pack, speed="balanced"):
         "Do not include a signature; it is added automatically.\n\n" + json.dumps(pack, indent=1)
     )
     out = _call_tool(client, model_for(speed), EMAIL_TOOL, [{"role": "user", "content": prompt}], 800)
-    return out["subject"], out["body"], "claude"
+    return out["subject"], strip_signoff(out["body"]), "claude"
+
+
+_CLOSER = re.compile(r"^(best|best regards|kind regards|warm regards|regards|sincerely|thanks|thank you|many thanks|cheers|all the best)[,.!]?$", re.I)
+
+
+def strip_signoff(body):
+    """The app adds the signature itself, so drop a closing line (and any name under it) the model added anyway."""
+    lines = (body or "").rstrip().split("\n")
+    tail = [i for i, l in enumerate(lines) if l.strip()][-4:]
+    for i in tail:
+        if _CLOSER.match(lines[i].strip()):
+            return "\n".join(lines[:i]).rstrip()
+    return (body or "").rstrip()
 
 
 def template_email(pack):

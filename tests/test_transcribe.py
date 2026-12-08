@@ -89,3 +89,10 @@ def test_route(env):
     assert r.status_code == 200 and r.get_json() == {"ok": True, "text": "Debrief, Northpoint."}
     page = c.get("/debrief").get_data(as_text=True)
     assert "const SERVER_STT=true" in page
+
+
+def test_strip_signoff():
+    import ai
+    assert ai.strip_signoff("Hi Owen,\n\nPlease turn the draft.\n\nThank you,") == "Hi Owen,\n\nPlease turn the draft."
+    assert ai.strip_signoff("Hi.\n\nThanks.\n\nBest regards\nAlex") == "Hi."
+    assert ai.strip_signoff("Thank you for touring today.\n\nNext steps below.") == "Thank you for touring today.\n\nNext steps below."
